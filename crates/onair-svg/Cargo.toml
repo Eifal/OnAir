@@ -1,0 +1,11 @@
+[package]
+name = "onair-svg"
+version = "0.4.2"
+edition = "2021"
+rust-version = "1.85"
+description = "SVG rasterizer shared by the OnAir overlay and settings app"
+license = "MIT"
+
+[dependencies]
+# Text/font and raster-image support are not needed for overlay icons.
+resvg = { version = "0.50", default-features = false }

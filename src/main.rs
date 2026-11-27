@@ -82,6 +82,10 @@ struct AppState {
     pixels: Vec<u32>,
     /// Reused DIB + memory DC, recreated only when the overlay size changes.
     surface: Option<render::Surface>,
+    /// Custom-style SVG rasterized at the current overlay size (never per frame).
+    custom_glyph: Option<onair_svg::RenderedSvg>,
+    /// (path, size, file mtime) the cached glyph was rendered from.
+    custom_key: Option<(std::path::PathBuf, u32, Option<std::time::SystemTime>)>,
     /// `Some` while the animation timer is running (wave style only).
     speaking: Option<wave::Speaking>,
     /// Input channels captured when the animation starts.
@@ -128,11 +132,45 @@ fn sync_pos_from_window() {
     }
 }
 
+/// (Re)rasterize the custom SVG when its path, size or file content changed.
+/// Rendering happens on config reload only, never on an animation/paint tick.
+fn refresh_custom_glyph() {
+    let (path, size) = {
+        let a = app_mut();
+        (a.cfg.custom_svg_file(), a.cfg.size)
+    };
+    let Some(path) = path else {
+        let a = app_mut();
+        a.custom_glyph = None;
+        a.custom_key = None;
+        return;
+    };
+    let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let key = (path.clone(), size, mtime);
+    if app_mut().custom_key.as_ref() == Some(&key) {
+        return;
+    }
+    match onair_svg::render_svg_file(&path, size) {
+        Ok(glyph) => {
+            crate::dbglog!("custom svg loaded {} ({}x{})", path.display(), size, size);
+            let a = app_mut();
+            a.custom_glyph = Some(glyph);
+            a.custom_key = Some(key);
+        }
+        Err(err) => {
+            crate::dbglog!("custom svg failed {}: {err}", path.display());
+            let a = app_mut();
+            a.custom_glyph = None;
+            a.custom_key = None;
+        }
+    }
+}
+
 /// Draw one frame. `speaking` is `(smoothed level, phase seconds)` for the
 /// wave style; `None` draws the static/minimum-bar frame. The pixel buffer
 /// and DIB are reused.
 fn draw_frame(speaking: Option<(f32, f32)>) {
-    let (hwnd, size, opacity, locked, bg, dot, style, bg_op, bars, mute) = {
+    let (hwnd, size, opacity, locked, bg, dot, style, bg_op, bars, mute, tint, glyph) = {
         let a = app_mut();
         (
             a.hwnd,
@@ -149,9 +187,22 @@ fn draw_frame(speaking: Option<(f32, f32)>) {
             } else {
                 None
             },
+            a.cfg.svg_tint,
+            if a.cfg.visual_style == VisualStyle::Custom {
+                a.custom_glyph.take()
+            } else {
+                None
+            },
         )
     };
     let needed = (size as usize) * (size as usize);
+    // A missing/invalid SVG must not leave an empty square: fall back to Dot
+    // until a valid file is configured.
+    let base_style = if style == VisualStyle::Custom && glyph.is_none() {
+        VisualStyle::Dot
+    } else {
+        style
+    };
     let wave_view = if style == VisualStyle::Wave {
         let (level, phase) = speaking.unwrap_or((0.0, 0.0));
         Some(render::WaveView { level, phase, bars })
@@ -168,11 +219,19 @@ fn draw_frame(speaking: Option<(f32, f32)>) {
         bg,
         dot,
         !locked,
-        style,
+        base_style,
         bg_op,
         wave_view,
         mute,
     );
+    // Custom SVG sits on top of the background/outline but under the global
+    // opacity applied by Surface::upload. Mute keeps replacing the whole glyph.
+    if let Some(glyph) = glyph.as_ref() {
+        if mute.is_none() {
+            render::draw_custom_into(&mut a.pixels, size, glyph, dot, tint);
+        }
+    }
+    a.custom_glyph = glyph;
     if a.surface.as_ref().map(|s| s.size()) != Some((size, size)) {
         a.surface = render::Surface::new(size, size);
     }
@@ -954,6 +1013,7 @@ fn apply_all_after_config_change() {
     }
     // Force fresh poll so green/red reacts immediately to param/invert change.
     do_poll_and_update();
+    refresh_custom_glyph();
     redraw_locked();
     refresh_tray();
     // Deliberately no write on reload: onair-settings preserves comments and
@@ -1388,12 +1448,16 @@ fn handle_command(hwnd: HWND, id: u32) {
         ID_STYLE_BAR => Some(VisualStyle::Bar),
         ID_STYLE_MINI => Some(VisualStyle::Mini),
         ID_STYLE_WAVE => Some(VisualStyle::Wave),
+        ID_STYLE_CUSTOM => Some(VisualStyle::Custom),
         _ => None,
     };
     if let Some(style) = style {
         if app_mut().cfg.visual_style != style {
             app_mut().cfg.visual_style = style;
             stop_anim();
+            if style == VisualStyle::Custom {
+                refresh_custom_glyph();
+            }
             redraw_locked();
             let _ = app_mut().cfg.save_keys(&[ConfigKey::VisualStyle]);
             // Start speaking right away when the mic is already hot.
@@ -1570,6 +1634,8 @@ fn main() {
             capture_msg,
             pixels: Vec::new(),
             surface: None,
+            custom_glyph: None,
+            custom_key: None,
             speaking: None,
             anim_channels: None,
             anim_last: None,
@@ -1587,6 +1653,7 @@ fn main() {
             apply_lock(a.hwnd, a.cfg.locked);
             apply_topmost(a.hwnd, a.cfg.always_on_top);
         }
+        refresh_custom_glyph();
         redraw_locked();
 
         // Tray. refresh_tray() is disabled until NIM_ADD has run; install

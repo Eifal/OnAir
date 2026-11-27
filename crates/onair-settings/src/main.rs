@@ -7,7 +7,7 @@ mod window_style;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -17,10 +17,16 @@ use onair_config::{
     parse_trigger_mode, parse_visual_style, parse_vm_mode, update_config_file, AppConfig,
     ConfigKey, Macro, MacroMode, MacroOp, Trigger, VM_BUTTONS,
 };
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use windows::core::PCWSTR;
+use slint::{
+    ComponentHandle, Image as SlintImage, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
+    VecModel,
+};
+use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Threading::{AttachThreadInput, CreateMutexW, GetCurrentThreadId};
+use windows::Win32::UI::Controls::Dialogs::{
+    GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, FindWindowW, GetForegroundWindow, GetWindowThreadProcessId,
@@ -354,6 +360,59 @@ fn sync_macros(ui: &AppWindow, state: &Rc<RefCell<Pending>>, cfg: &AppConfig) {
     push_macro_fields(ui, state);
 }
 
+/// Re-render the custom SVG preview from the current UI values. The bitmap is
+/// coloured like the live overlay: tint uses the "on" colour, original keeps
+/// the SVG's own colours.
+fn refresh_custom_preview(ui: &AppWindow) {
+    let raw = ui.get_custom_svg();
+    let raw = raw.trim();
+    if raw.is_empty() {
+        ui.set_custom_preview(SlintImage::default());
+        ui.set_custom_svg_status("No SVG selected yet. Choose a file or type a path.".into());
+        return;
+    }
+    let path = PathBuf::from(raw);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        AppConfig::config_path()
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(path)
+    };
+    let Ok(glyph) = onair_svg::render_svg_file(&path, 96) else {
+        ui.set_custom_preview(SlintImage::default());
+        ui.set_custom_svg_status(
+            "SVG could not be loaded. Check the path and file contents.".into(),
+        );
+        return;
+    };
+
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(glyph.size, glyph.size);
+    let bytes = buffer.make_mut_bytes();
+    let tint = ui.get_svg_tint();
+    let on = ui.get_preview_color_on();
+    for (i, pixel) in glyph.pixels.iter().enumerate() {
+        let a = (pixel >> 24) as u16;
+        let (r, g, b) = if tint {
+            (
+                on.red() as u16 * a / 255,
+                on.green() as u16 * a / 255,
+                on.blue() as u16 * a / 255,
+            )
+        } else {
+            (
+                ((pixel >> 16) & 0xFF) as u16,
+                ((pixel >> 8) & 0xFF) as u16,
+                (pixel & 0xFF) as u16,
+            )
+        };
+        bytes[i * 4..i * 4 + 4].copy_from_slice(&[r as u8, g as u8, b as u8, a as u8]);
+    }
+    ui.set_custom_preview(SlintImage::from_rgba8_premultiplied(buffer));
+    ui.set_custom_svg_status(format!("Loaded {}", path.display()).into());
+}
+
 /// Copy the loaded config into the Slint properties. Position is intentionally
 /// not shown: settings never edits x/y, the overlay owns them.
 fn push_config(ui: &AppWindow, cfg: &AppConfig) {
@@ -365,6 +424,8 @@ fn push_config(ui: &AppWindow, cfg: &AppConfig) {
     ui.set_menu_style(cfg.menu_style.as_str().into());
 
     ui.set_visual_style(cfg.visual_style.as_str().into());
+    ui.set_custom_svg(cfg.custom_svg.as_str().into());
+    ui.set_svg_tint(cfg.svg_tint);
     ui.set_bg_opacity_value(cfg.bg_opacity as i32);
     ui.set_color_on(color_hex(cfg.color_on).into());
     ui.set_color_off(color_hex(cfg.color_off).into());
@@ -406,6 +467,7 @@ fn push_config(ui: &AppWindow, cfg: &AppConfig) {
 
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.set_config_path(AppConfig::config_path().display().to_string().into());
+    refresh_custom_preview(ui);
 }
 
 fn parse_u32(value: &str) -> Option<u32> {
@@ -542,7 +604,20 @@ fn normalize_edit(ui: &AppWindow, key: ConfigKey, value: &str) -> Result<String,
         ConfigKey::VisualStyle => {
             let style = parse_visual_style(value);
             ui.set_visual_style(style.as_str().into());
+            refresh_custom_preview(ui);
             Ok(style.as_str().to_string())
+        }
+        ConfigKey::CustomSvg => {
+            let path = value.trim();
+            ui.set_custom_svg(path.into());
+            refresh_custom_preview(ui);
+            Ok(path.to_string())
+        }
+        ConfigKey::SvgTint => {
+            let on = parse_bool(value).ok_or("SVG tint must be true or false.")?;
+            ui.set_svg_tint(on);
+            refresh_custom_preview(ui);
+            Ok(on.to_string())
         }
         ConfigKey::BgOpacity => {
             let n = parse_u32(value)
@@ -590,7 +665,11 @@ fn normalize_edit(ui: &AppWindow, key: ConfigKey, value: &str) -> Result<String,
             ui.set_menu_style(style.as_str().into());
             Ok(style.as_str().to_string())
         }
-        ConfigKey::ColorOn => normalize_color(ui, value, ColorField::On),
+        ConfigKey::ColorOn => {
+            let value = normalize_color(ui, value, ColorField::On)?;
+            refresh_custom_preview(ui);
+            Ok(value)
+        }
         ConfigKey::ColorOff => normalize_color(ui, value, ColorField::Off),
         ConfigKey::ColorUnknown => normalize_color(ui, value, ColorField::Unknown),
         ConfigKey::ColorBg => normalize_color(ui, value, ColorField::Background),
@@ -831,6 +910,26 @@ fn start_capture(ui: &AppWindow, state: &Rc<RefCell<Pending>>, target: CaptureTa
 /// Returns true when the shell accepted the operation. `ShellExecuteW`
 /// reports failure with an HINSTANCE value <= 32 (for example when the .ini
 /// association is missing), so we inspect it instead of assuming success.
+/// Ask Windows for an SVG file. Returns the chosen path as typed by the
+/// common dialog (already absolute, with spaces intact).
+fn pick_svg_file() -> Option<String> {
+    let filter = wide("SVG files\0*.svg\0All files\0*.*\0\0");
+    let mut file = vec![0u16; 32 * 1024];
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY,
+        ..Default::default()
+    };
+    if !unsafe { GetOpenFileNameW(&mut dialog) }.as_bool() {
+        return None;
+    }
+    let end = file.iter().position(|&c| c == 0).unwrap_or(file.len());
+    Some(String::from_utf16_lossy(&file[..end]))
+}
+
 fn open_path(path: &Path) -> bool {
     let operation = wide("open");
     let target = wide(&path.display().to_string());
@@ -899,6 +998,17 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_apply_later(move |key, value| {
             if let Some(ui) = weak.upgrade() {
                 apply_edit(&ui, &state, key.as_str(), value.as_str(), false);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_browse_custom_svg(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if let Some(path) = pick_svg_file() {
+                apply_edit(&ui, &state, "custom_svg", &path, true);
             }
         });
     }

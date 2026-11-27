@@ -15,6 +15,7 @@ winresource = "0.1"
 
 [dependencies]
 onair-config = { path = "crates/onair-config" }
+onair-svg = { path = "crates/onair-svg" }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
@@ -38,5 +39,5 @@ panic = "abort"
 strip = true
 
 [workspace]
-members = ["crates/onair-config", "crates/onair-settings"]
+members = ["crates/onair-config", "crates/onair-svg", "crates/onair-settings"]
 resolver = "2"

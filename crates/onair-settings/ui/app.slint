@@ -49,6 +49,10 @@ export component AppWindow inherits Window {
     in-out property <string> menu-style: "glass";
 
     in-out property <string> visual-style: "dot";
+    in-out property <string> custom-svg: "";
+    in-out property <bool> svg-tint: true;
+    in property <string> custom-svg-status: "";
+    in property <image> custom-preview;
     in-out property <int> bg-opacity-value: 90;
     in-out property <string> color-on: "2ECC71";
     in-out property <string> color-off: "E74C3C";
@@ -108,6 +112,7 @@ export component AppWindow inherits Window {
 
     callback apply-now(string, string);
     callback apply-later(string, string);
+    callback browse-custom-svg;
     callback open-config;
     callback open-folder;
     callback begin-capture;
@@ -449,6 +454,10 @@ export component AppWindow inherits Window {
                         width: 100%;
                         size-value: root.size-value;
                         visual-style <=> root.visual-style;
+                        custom-svg <=> root.custom-svg;
+                        svg-tint <=> root.svg-tint;
+                        custom-svg-status: root.custom-svg-status;
+                        custom-preview: root.custom-preview;
                         bg-opacity-value <=> root.bg-opacity-value;
                         color-on <=> root.color-on;
                         color-off <=> root.color-off;
@@ -468,6 +477,7 @@ export component AppWindow inherits Window {
                         preview-color-mute: root.preview-color-mute;
                         apply-now(k, v) => { root.apply-now(k, v); }
                         apply-later(k, v) => { root.apply-later(k, v); }
+                        browse-custom-svg => { root.browse-custom-svg(); }
                         open-picker(k) => { root.open-picker(k); }
                     }
 

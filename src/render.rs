@@ -25,6 +25,7 @@ pub struct WaveView {
 /// - Bar: rounded square bg + thin colored strip at the bottom
 /// - Mini: no bg, just a small filled dot (diameter ~54%)
 /// - Wave: rounded square bg + vertical capsule bars driven by voice level
+/// - Custom: rounded square bg + a user SVG (see `draw_custom_into`)
 ///
 /// When `unlocked`, thin light outline around the rounded square.
 /// SDF AA: coverage = clamp(0.5 - dist, 0, 1)
@@ -156,6 +157,9 @@ pub fn draw_overlay_into(
                         let mini_r = s * 0.27; // diameter ~54%
                         (0.5 - (dist_center - mini_r)).clamp(0.0, 1.0)
                     }
+                    // Custom SVG is composited after the background/outline by
+                    // `draw_custom_into`, so it contributes nothing here.
+                    VisualStyle::Custom => 0.0,
                     VisualStyle::Wave => {
                         // Capsule (vertical segment + radius) per bar; take the
                         // closest bar so adjacent capsules blend smoothly.
@@ -241,6 +245,44 @@ pub fn draw_overlay_into(
             px[(y as usize) * (size as usize) + (x as usize)] =
                 (ai << 24) | (ri << 16) | (gi << 8) | bi;
         }
+    }
+    true
+}
+
+/// Composite a pre-rasterized custom SVG on top of a drawn overlay buffer.
+/// `glyph.pixels` are premultiplied `0xAARRGGBB` at the same square size. With
+/// `tint`, the SVG's alpha is filled with `dot` (the current status colour),
+/// which keeps the usual on/off/unknown colour semantics for any icon.
+pub fn draw_custom_into(
+    px: &mut [u32],
+    size: u32,
+    glyph: &onair_svg::RenderedSvg,
+    dot: (u8, u8, u8),
+    tint: bool,
+) -> bool {
+    if glyph.size != size || glyph.pixels.len() != px.len() {
+        return false;
+    }
+    for (dst, src) in px.iter_mut().zip(glyph.pixels.iter()) {
+        let sa = *src >> 24;
+        if sa == 0 {
+            continue;
+        }
+        let inv = 255 - sa;
+        let (sr, sg, sb) = if tint {
+            (
+                dot.0 as u32 * sa / 255,
+                dot.1 as u32 * sa / 255,
+                dot.2 as u32 * sa / 255,
+            )
+        } else {
+            ((*src >> 16) & 0xFF, (*src >> 8) & 0xFF, *src & 0xFF)
+        };
+        let oa = sa + (*dst >> 24) * inv / 255;
+        let r = (sr + ((*dst >> 16) & 0xFF) * inv / 255).min(oa);
+        let g = (sg + ((*dst >> 8) & 0xFF) * inv / 255).min(oa);
+        let b = (sb + (*dst & 0xFF) * inv / 255).min(oa);
+        *dst = (oa << 24) | (r << 16) | (g << 8) | b;
     }
     true
 }
@@ -517,6 +559,53 @@ mod tests {
         assert_ne!(at(&normal, 24, 16), at(&muted, 24, 16));
         // The ring is drawn in mute colour too.
         assert_eq!((at(&muted, 38, 24) >> 16) & 0xFF, 0xE7);
+    }
+
+    #[test]
+    fn custom_svg_tints_or_keeps_its_own_colour() {
+        const S: u32 = 64;
+        let icon = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+            <circle cx="50" cy="50" r="40" fill="#FF0000"/>
+        </svg>"##;
+        let glyph = onair_svg::render_svg_bytes(icon, S, None).unwrap();
+        let base = draw_overlay(
+            S,
+            (0x14, 0x14, 0x14),
+            (0x2E, 0xCC, 0x71),
+            false,
+            VisualStyle::Custom,
+            90,
+            None,
+        );
+        let at = |px: &[u32], x: usize, y: usize| px[y * S as usize + x];
+
+        let mut tinted = base.clone();
+        assert!(draw_custom_into(
+            &mut tinted,
+            S,
+            &glyph,
+            (0x00, 0xFF, 0x00),
+            true
+        ));
+        let centre = at(&tinted, 32, 32);
+        assert_eq!(centre >> 24, 0xFF);
+        assert_eq!((centre >> 16) & 0xFF, 0x00);
+        assert_eq!((centre >> 8) & 0xFF, 0xFF);
+
+        let mut original = base.clone();
+        assert!(draw_custom_into(
+            &mut original,
+            S,
+            &glyph,
+            (0x00, 0xFF, 0x00),
+            false
+        ));
+        let centre = at(&original, 32, 32);
+        assert_eq!((centre >> 16) & 0xFF, 0xFF);
+        assert_eq!((centre >> 8) & 0xFF, 0x00);
+
+        // Pixels outside the SVG keep the plain background.
+        assert_eq!(at(&tinted, 1, 1), at(&base, 1, 1));
     }
 
     #[test]

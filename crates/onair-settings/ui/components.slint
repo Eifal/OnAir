@@ -1071,6 +1071,7 @@ export component OverlayGlyph inherits Rectangle {
     in property <color> color-mute: #E74C3C;
     in property <int> state: 0;
     in property <bool> muted: false;
+    in property <image> custom-image;
 
     width: root.glyph-size;
     height: root.glyph-size;
@@ -1138,6 +1139,13 @@ export component OverlayGlyph inherits Rectangle {
             background: root.state-color;
         }
     }
+    if root.visual-style == "custom" && !root.muted: Image {
+        source: root.custom-image;
+        width: root.glyph-size * 0.78;
+        height: self.width;
+        x: (root.glyph-size - self.width) / 2;
+        y: (root.glyph-size - self.height) / 2;
+    }
     // Mute sign: ring + diagonal slash, replaces the style while muted.
     if root.muted: Rectangle {
         width: 100%;
@@ -1170,6 +1178,7 @@ export component VisualCard inherits Rectangle {
     in property <string> option-title;
     in property <string> style-name;
     in property <bool> selected: false;
+    in property <image> custom-image;
     callback clicked;
 
     height: 132px;
@@ -1188,6 +1197,7 @@ export component VisualCard inherits Rectangle {
         OverlayGlyph {
             glyph-size: 62px;
             visual-style: root.style-name;
+            custom-image: root.custom-image;
             bg-opacity: 90;
             state: 0;
         }
@@ -1235,6 +1245,7 @@ export component PreviewPanel inherits Rectangle {
     in property <int> bg-opacity: 90;
     in property <string> visual-style: "dot";
     in property <int> state: 0;
+    in property <image> custom-image;
     in property <color> color-on: #2ECC71;
     in property <color> color-off: #E74C3C;
     in property <color> color-unknown: #808080;
@@ -1287,6 +1298,7 @@ export component PreviewPanel inherits Rectangle {
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
         visual-style: root.visual-style;
+        custom-image: root.custom-image;
         bg-opacity: root.bg-opacity;
         state: root.state;
         color-on: root.color-on;

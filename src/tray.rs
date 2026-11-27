@@ -21,6 +21,7 @@ pub const ID_STYLE_RING: u32 = 1101;
 pub const ID_STYLE_BAR: u32 = 1102;
 pub const ID_STYLE_MINI: u32 = 1103;
 pub const ID_STYLE_WAVE: u32 = 1104;
+pub const ID_STYLE_CUSTOM: u32 = 1105;
 // Wave tuning.
 pub const ID_WAVE_SENS_35: u32 = 1110;
 pub const ID_WAVE_SENS_40: u32 = 1111;
@@ -89,6 +90,7 @@ pub fn build_model(cfg: &AppConfig) -> Vec<Item> {
                 Item::check(ID_STYLE_BAR, "Bar", style(VisualStyle::Bar)),
                 Item::check(ID_STYLE_MINI, "Mini", style(VisualStyle::Mini)),
                 Item::check(ID_STYLE_WAVE, "Wave", style(VisualStyle::Wave)),
+                Item::check(ID_STYLE_CUSTOM, "Custom SVG", style(VisualStyle::Custom)),
             ],
         ),
         Item::submenu(

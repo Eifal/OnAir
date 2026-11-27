@@ -1,9 +1,13 @@
 import { Theme } from "theme.slint";
-import { Card, ColorField, PreviewPanel, RowSlider, RowSwitch, SettingBlock, VisualCard } from "components.slint";
+import { Button, Card, ColorField, PreviewPanel, RowSlider, RowSwitch, SettingBlock, VisualCard } from "components.slint";
 
 export component AppearancePage inherits Rectangle {
     in property <int> size-value: 48;
     in-out property <string> visual-style: "dot";
+    in-out property <string> custom-svg: "";
+    in-out property <bool> svg-tint: true;
+    in property <string> custom-svg-status: "";
+    in property <image> custom-preview;
     in-out property <int> bg-opacity-value: 90;
     in-out property <string> color-on: "2ECC71";
     in-out property <string> color-off: "E74C3C";
@@ -23,6 +27,7 @@ export component AppearancePage inherits Rectangle {
     in property <color> preview-color-mute: #E74C3C;
     callback apply-now(string, string);
     callback apply-later(string, string);
+    callback browse-custom-svg;
     callback open-picker(string);
 
     property <int> preview-state: 0;
@@ -44,11 +49,66 @@ export component AppearancePage inherits Rectangle {
                     horizontal-stretch: 1;
                     option-title: option;
                     style-name: Theme.visual-values[idx];
+                    custom-image: root.custom-preview;
                     selected: root.visual-style == Theme.visual-values[idx];
                     clicked => {
                         root.visual-style = Theme.visual-values[idx];
                         root.apply-now("visual_style", root.visual-style);
                     }
+                }
+            }
+        }
+
+        if root.visual-style == "custom": Card {
+            title: "Custom SVG";
+            subtitle: "Pick an .svg file. The icon is fitted into the square and drawn over the background.";
+
+            VerticalLayout {
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: Theme.input-bg;
+
+                        TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: 100%;
+                            text <=> root.custom-svg;
+                            color: Theme.text;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            edited => { root.apply-later("custom_svg", self.text); }
+                            accepted => { root.apply-now("custom_svg", self.text); }
+                        }
+                    }
+
+                    Button {
+                        text: "Browse...";
+                        kind: "secondary";
+                        clicked => { root.browse-custom-svg(); }
+                    }
+                }
+
+                RowSwitch {
+                    title: "Tint with status colour";
+                    description: "Repaint the icon with the on/off/unknown colour; otherwise use the SVG's own colours.";
+                    checked <=> root.svg-tint;
+                    toggled(v) => { root.apply-now("svg_tint", v ? "true" : "false"); }
+                }
+
+                Text {
+                    text: root.custom-svg-status;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-caption;
                 }
             }
         }
@@ -61,6 +121,7 @@ export component AppearancePage inherits Rectangle {
                 size-value: root.size-value;
                 bg-opacity: root.bg-opacity-value;
                 visual-style: root.visual-style;
+                custom-image: root.custom-preview;
                 state: root.preview-state;
                 color-on: root.preview-color-on;
                 color-off: root.preview-color-off;

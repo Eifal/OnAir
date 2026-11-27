@@ -120,6 +120,9 @@ pub enum VisualStyle {
     Mini,
     /// Rounded square bg + animated level bars (Voicemeeter input level).
     Wave,
+    /// Rounded square bg + an SVG icon from `custom_svg`, optionally tinted
+    /// with the status colour.
+    Custom,
 }
 
 impl VisualStyle {
@@ -130,6 +133,7 @@ impl VisualStyle {
             VisualStyle::Bar => "bar",
             VisualStyle::Mini => "mini",
             VisualStyle::Wave => "wave",
+            VisualStyle::Custom => "custom",
         }
     }
 }
@@ -146,6 +150,7 @@ pub fn parse_visual_style(raw: &str) -> VisualStyle {
         "BAR" | "STRIP" | "LINE" | "PILL" => VisualStyle::Bar,
         "MINI" | "MINIMAL" | "DOTONLY" | "SMALL" | "NOBG" => VisualStyle::Mini,
         "WAVE" | "VOICE" | "SPEAKING" => VisualStyle::Wave,
+        "CUSTOM" | "SVG" | "IMAGE" | "PICTURE" => VisualStyle::Custom,
         // "DOT", "CIRCLE-FILLED" and anything unknown -> Dot.
         _ => VisualStyle::Dot,
     }
@@ -708,6 +713,12 @@ pub struct AppConfig {
     pub anim_fps: u32,
     /// Number of animated bars (3..9).
     pub wave_bars: u32,
+    /// Custom style: path to an SVG icon. Relative paths are resolved next to
+    /// config.ini. Empty means "no icon yet" (the overlay falls back to Dot).
+    pub custom_svg: String,
+    /// Custom style: repaint the SVG with the current status colour instead
+    /// of using the SVG's own colours.
+    pub svg_tint: bool,
     /// Voicemeeter level type: 0 pre-fader, 1 post-fader, 2 post-mute, 3 output.
     pub level_type: u32,
     /// Manual input channel (left; right = +1). `None` = follow `vm_param`.
@@ -756,6 +767,8 @@ impl Default for AppConfig {
             speak_release_ms: 300,
             anim_fps: 30,
             wave_bars: 5,
+            custom_svg: String::new(),
+            svg_tint: true,
             level_type: 0,
             level_channel: None,
             menu_style: MenuStyle::Glass,
@@ -980,6 +993,12 @@ impl AppConfig {
                         cfg.wave_bars = n;
                     }
                 }
+                "custom_svg" | "svg_path" | "svg" | "overlay_svg" | "custom_overlay" => {
+                    cfg.custom_svg = val.trim().to_string();
+                }
+                "svg_tint" | "tint_svg" | "svg_status_color" | "svg_colorize" => {
+                    cfg.svg_tint = parse_bool(val, cfg.svg_tint);
+                }
                 "level_type" => {
                     if let Ok(n) = val.parse::<u32>() {
                         cfg.level_type = n;
@@ -1036,6 +1055,23 @@ impl AppConfig {
         }
     }
 
+    /// Resolve the configured custom SVG. Relative paths are interpreted next
+    /// to config.ini so a portable install can be moved as a folder.
+    pub fn custom_svg_file(&self) -> Option<std::path::PathBuf> {
+        let raw = self.custom_svg.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let path = std::path::PathBuf::from(raw);
+        if path.is_absolute() {
+            return Some(path);
+        }
+        Self::config_path()
+            .parent()
+            .map(|dir| dir.join(&path))
+            .or(Some(path))
+    }
+
     pub fn save(&self) -> std::io::Result<()> {
         self.write_full(&Self::config_path())
     }
@@ -1073,8 +1109,10 @@ impl AppConfig {
              speak_release_ms={}\n\
              anim_fps={}\n\
              wave_bars={}\n\
-             level_type={}\n\
-             level_channel={}\n\
+              custom_svg={}\n\
+              svg_tint={}\n\
+              level_type={}\n\
+              level_channel={}\n\
              menu_style={}\n\
              color_on={:02X}{:02X}{:02X}\n\
              color_off={:02X}{:02X}{:02X}\n\
@@ -1105,6 +1143,8 @@ impl AppConfig {
             self.speak_release_ms,
             self.anim_fps,
             self.wave_bars,
+            self.custom_svg,
+            self.svg_tint,
             self.level_type,
             format_level_channel(self.level_channel),
             self.menu_style.as_str(),
@@ -1228,6 +1268,8 @@ impl AppConfig {
             ConfigKey::SpeakReleaseMs => self.speak_release_ms.to_string(),
             ConfigKey::AnimFps => self.anim_fps.to_string(),
             ConfigKey::WaveBars => self.wave_bars.to_string(),
+            ConfigKey::CustomSvg => self.custom_svg.clone(),
+            ConfigKey::SvgTint => self.svg_tint.to_string(),
             ConfigKey::LevelType => self.level_type.to_string(),
             ConfigKey::LevelChannel => format_level_channel(self.level_channel),
             ConfigKey::MenuStyle => self.menu_style.as_str().to_string(),
@@ -1485,6 +1527,8 @@ pub enum ConfigKey {
     SpeakReleaseMs,
     AnimFps,
     WaveBars,
+    CustomSvg,
+    SvgTint,
     LevelType,
     LevelChannel,
     MenuStyle,
@@ -1505,6 +1549,8 @@ const SPEAK_THRESHOLD_ALIASES: &[&str] = &["speak_threshold"];
 const SPEAK_RELEASE_ALIASES: &[&str] = &["speak_release"];
 const ANIM_FPS_ALIASES: &[&str] = &["wave_fps"];
 const WAVE_BARS_ALIASES: &[&str] = &["bars"];
+const CUSTOM_SVG_ALIASES: &[&str] = &["svg_path", "svg", "overlay_svg", "custom_overlay"];
+const SVG_TINT_ALIASES: &[&str] = &["tint_svg", "svg_status_color", "svg_colorize"];
 const MENU_STYLE_ALIASES: &[&str] = &["tray_menu_style", "menu"];
 const COLOR_MUTE_ALIASES: &[&str] = &["mute_color"];
 const MUTE_INDICATOR_ALIASES: &[&str] = &["show_mute", "mute_badge"];
@@ -1534,6 +1580,8 @@ impl ConfigKey {
             ConfigKey::SpeakReleaseMs => "speak_release_ms",
             ConfigKey::AnimFps => "anim_fps",
             ConfigKey::WaveBars => "wave_bars",
+            ConfigKey::CustomSvg => "custom_svg",
+            ConfigKey::SvgTint => "svg_tint",
             ConfigKey::LevelType => "level_type",
             ConfigKey::LevelChannel => "level_channel",
             ConfigKey::MenuStyle => "menu_style",
@@ -1558,6 +1606,8 @@ impl ConfigKey {
             ConfigKey::SpeakReleaseMs => SPEAK_RELEASE_ALIASES,
             ConfigKey::AnimFps => ANIM_FPS_ALIASES,
             ConfigKey::WaveBars => WAVE_BARS_ALIASES,
+            ConfigKey::CustomSvg => CUSTOM_SVG_ALIASES,
+            ConfigKey::SvgTint => SVG_TINT_ALIASES,
             ConfigKey::MenuStyle => MENU_STYLE_ALIASES,
             ConfigKey::ColorMute => COLOR_MUTE_ALIASES,
             ConfigKey::MuteIndicator => MUTE_INDICATOR_ALIASES,
@@ -1567,7 +1617,7 @@ impl ConfigKey {
 
     pub fn from_name(name: &str) -> Option<Self> {
         let name = name.trim().to_ascii_lowercase();
-        const ALL: [ConfigKey; 31] = [
+        const ALL: [ConfigKey; 33] = [
             ConfigKey::X,
             ConfigKey::Y,
             ConfigKey::Size,
@@ -1590,6 +1640,8 @@ impl ConfigKey {
             ConfigKey::SpeakReleaseMs,
             ConfigKey::AnimFps,
             ConfigKey::WaveBars,
+            ConfigKey::CustomSvg,
+            ConfigKey::SvgTint,
             ConfigKey::LevelType,
             ConfigKey::LevelChannel,
             ConfigKey::MenuStyle,
@@ -1945,6 +1997,9 @@ mod tests {
         assert_eq!(parse_visual_style("wave"), VisualStyle::Wave);
         assert_eq!(parse_visual_style("VOICE"), VisualStyle::Wave);
         assert_eq!(parse_visual_style("speaking"), VisualStyle::Wave);
+        assert_eq!(parse_visual_style("custom"), VisualStyle::Custom);
+        assert_eq!(parse_visual_style("SVG"), VisualStyle::Custom);
+        assert_eq!(parse_visual_style("image"), VisualStyle::Custom);
         assert_eq!(parse_visual_style(""), VisualStyle::Dot);
         assert_eq!(parse_visual_style("garbage"), VisualStyle::Dot);
         assert_eq!(VisualStyle::Dot.as_str(), "dot");
@@ -1952,6 +2007,44 @@ mod tests {
         assert_eq!(VisualStyle::Bar.as_str(), "bar");
         assert_eq!(VisualStyle::Mini.as_str(), "mini");
         assert_eq!(VisualStyle::Wave.as_str(), "wave");
+        assert_eq!(VisualStyle::Custom.as_str(), "custom");
+    }
+
+    #[test]
+    fn custom_svg_keys_parse_and_roundtrip() {
+        let cfg = AppConfig::parse(
+            "visual_style=custom\n\
+             custom_svg=icons\\mic.svg\n\
+             svg_tint=false\n",
+        );
+        assert_eq!(cfg.visual_style, VisualStyle::Custom);
+        assert_eq!(cfg.custom_svg, "icons\\mic.svg");
+        assert!(!cfg.svg_tint);
+
+        let alias = AppConfig::parse("svg_path=icon.svg\ntint_svg=no\n");
+        assert_eq!(alias.custom_svg, "icon.svg");
+        assert!(!alias.svg_tint);
+
+        let path = temp_config_path("custom-svg-roundtrip");
+        let write = AppConfig {
+            visual_style: VisualStyle::Custom,
+            custom_svg: "icons\\on.svg".into(),
+            svg_tint: false,
+            ..Default::default()
+        };
+        write.write_full(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("visual_style=custom\n"), "text was: {text}");
+        assert!(
+            text.contains("custom_svg=icons\\on.svg\n"),
+            "text was: {text}"
+        );
+        assert!(text.contains("svg_tint=false\n"), "text was: {text}");
+        let read = AppConfig::parse(&text);
+        assert_eq!(read.custom_svg, "icons\\on.svg");
+        assert!(!read.svg_tint);
+        assert_eq!(read.value_for(ConfigKey::CustomSvg), "icons\\on.svg");
+        assert_eq!(read.value_for(ConfigKey::SvgTint), "false");
     }
 
     #[test]

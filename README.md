@@ -36,8 +36,9 @@ cargo build --release --workspace         # both binaries
 Both binaries ship **next to each other**; the settings app is launched
 from the tray. The overlay never links Slint.
 
-Sizes: `onair.exe` **392,192 bytes** (~383 KB). The settings exe cannot be
-meaningfully smaller (~8 MB) because of the UI toolkit.
+Sizes: `onair.exe` **1,008,128 bytes** (~985 KB). The overlay now embeds a small
+SVG rasterizer (resvg/usvg/tiny-skia) for the Custom style; the settings exe
+is ~8.8 MB because of the UI toolkit.
 
 Release profile (`Cargo.toml`) uses `opt-level="z"`, `lto`, `panic="abort"`,
 `strip` for minimal size. Idle CPU < 0.1% (single `GetMessageW` loop +
@@ -70,7 +71,7 @@ Right-click the tray icon. Left click (or double-click) opens
 **OnAir Settings** directly instead:
 
 - Settings... (launches `onair-settings.exe` next to `onair.exe`)
-- Visual ▸ (Dot / Ring / Bar / Mini / Wave)
+- Visual ▸ (Dot / Ring / Bar / Mini / Wave / Custom SVG)
 - Wave ▸ (Sensitivity −35/−40/−45/−50/−55 dB, 3/5/7 bars, 20/30/45 FPS)
 - Lock position (checkmark)
 - Always on top (checkmark, re-asserted ~every 2 s)
@@ -103,7 +104,7 @@ Pages:
 
 - **General** – size, opacity, lock position, always on top, show/hide the
   overlay, tray menu style (Glass acrylic / Native Win32).
-- **Appearance** – visual style (Dot/Ring/Bar/Mini/Wave), background opacity,
+- **Appearance** – visual style (Dot/Ring/Bar/Mini/Wave/Custom), background opacity,
   colours (on/off/unknown/background) with hex validation or a click-to-open
   HSV colour wheel (hue/saturation disc + value slider, Reset to defaults),
   and a live on-screen preview with a pulse animation.
@@ -175,10 +176,10 @@ Clamps: `size` 16–512, `opacity` 20–100, `poll_ms` 30–1000,
 `ptt`, `toggle+hold`); unknown falls back to `toggle`.
 `vm_mode` accepts `toggle` / `switch` (aliases: `swap`, `a/b`, `alternate`,
 `two buttons`); unknown falls back to `toggle`.
-`visual_style` accepts `dot` / `ring` / `bar` / `mini` / `wave`
+`visual_style` accepts `dot` / `ring` / `bar` / `mini` / `wave` / `custom`
 (aliases: `strip`/`pill` → bar, `circle`/`outline` → ring,
-`minimal`/`nobg` → mini, `voice`/`speaking` → wave); unknown falls back
-to `dot`.
+`minimal`/`nobg` → mini, `voice`/`speaking` → wave,
+`svg`/`image`/`picture` → custom); unknown falls back to `dot`.
 `menu_style` accepts `glass` / `native` (aliases: `acrylic`/`blur`/`modern`
 → glass, `classic`/`win32`/`system` → native); unknown falls back to `glass`.
 `overlay_visible` (`true`/`false`, alias `show_overlay`) hides the window
@@ -203,9 +204,39 @@ switch chatter and duplicated software-injected clicks; `0` disables it.
   **ON** and the level is above the sensitivity threshold; quiet, muted or
   unknown states show flat minimum-height dots. No audio capture: the level
   comes from `VBVMR_GetLevel` only.
+- **Custom** — rounded square + your own `.svg` icon, fitted into the middle
+  78% of the square. Configure the file and tint in Settings → Appearance
+  (or `custom_svg` / `svg_tint` in `config.ini`). See [Custom SVG style](#custom-svg-style).
 
 Settings → **Appearance → Visual** switches immediately and saves `config.ini`.
 Tray icon always stays Dot for recognizability.
+
+## Custom SVG style
+
+Select **Visual ▸ Custom** in the tray or **Custom** in Settings → Appearance.
+Settings has a dedicated panel for the icon path (type it or use **Browse...**)
+and a **Tint with status colour** switch. The panel and live preview show the
+same rasterizer the overlay uses.
+
+Config keys:
+
+- `custom_svg` — path to the `.svg` file. Relative paths are resolved next to
+  `config.ini`, so a portable install can be moved as a folder. Aliases:
+  `svg_path`, `svg`, `overlay_svg`, `custom_overlay`.
+- `svg_tint` — `true` (default) repaints every opaque pixel of the icon with
+  the current status colour (`color_on` / `color_off` / `color_unknown`),
+  keeping OnAir's colour semantics for any artwork. `false` uses the SVG's own
+  colours. Aliases: `tint_svg`, `svg_status_color`, `svg_colorize`.
+
+The SVG is rendered once per path/size/file change (not per frame), fitted
+into the middle 78% of the overlay square while preserving aspect ratio. The
+configured background (`bg_opacity`, `color_bg`) and global `opacity` still
+apply, as does the mute sign. Missing or invalid files fall back to Dot until
+a valid icon is chosen. SVG text elements are ignored (fonts are not bundled);
+paths, shapes, strokes, gradients, opacity and linked images work.
+
+The overlay embeds [resvg](https://github.com/linebender/resvg) (Apache-2.0 /
+MIT), with text/font support disabled to keep the binary small.
 
 ## Wave style
 
