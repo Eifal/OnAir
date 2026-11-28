@@ -81,6 +81,17 @@ pub fn build_model(cfg: &AppConfig) -> Vec<Item> {
     let style = |s: VisualStyle| cfg.visual_style == s;
     vec![
         Item::action(ID_SETTINGS, "Settings..."),
+        // A single explicit toggle, worded as the action it performs. The
+        // checkbox form ("Show overlay") read like a status line, so the
+        // hide action was easy to miss.
+        Item::action(
+            ID_VISIBLE,
+            if cfg.overlay_visible {
+                "Hide overlay"
+            } else {
+                "Show overlay"
+            },
+        ),
         Item::Separator,
         Item::submenu(
             "Visual",
@@ -134,7 +145,6 @@ pub fn build_model(cfg: &AppConfig) -> Vec<Item> {
         Item::Separator,
         Item::check(ID_LOCK, "Lock position", cfg.locked),
         Item::check(ID_TOPMOST, "Always on top", cfg.always_on_top),
-        Item::check(ID_VISIBLE, "Show overlay", cfg.overlay_visible),
         Item::check(ID_MUTE_IND, "Mute indicator", cfg.mute_indicator),
         Item::Separator,
         Item::action(ID_QUIT, "Quit"),
@@ -407,7 +417,7 @@ mod tests {
         let Item::Submenu {
             label: visual,
             items: styles,
-        } = &model[2]
+        } = &model[3]
         else {
             panic!("Visual submenu missing");
         };
@@ -432,7 +442,7 @@ mod tests {
         let Item::Submenu {
             label: wave,
             items: tuning,
-        } = &model[3]
+        } = &model[4]
         else {
             panic!("Wave submenu missing");
         };
@@ -454,7 +464,7 @@ mod tests {
         assert!(checked(ID_WAVE_FPS_45));
 
         assert!(matches!(
-            &model[5],
+            &model[6],
             Item::Check {
                 id: ID_LOCK,
                 checked: true,
@@ -462,7 +472,7 @@ mod tests {
             }
         ));
         assert!(matches!(
-            &model[6],
+            &model[7],
             Item::Check {
                 id: ID_TOPMOST,
                 checked: false,
@@ -470,11 +480,10 @@ mod tests {
             }
         ));
         assert!(matches!(
-            &model[7],
-            Item::Check {
+            &model[1],
+            Item::Action {
                 id: ID_VISIBLE,
-                checked: false,
-                ..
+                label: "Show overlay",
             }
         ));
         assert!(matches!(
@@ -492,9 +501,33 @@ mod tests {
     }
 
     #[test]
+    fn visibility_toggle_is_a_top_level_action_with_flipping_label() {
+        let shown = build_model(&AppConfig::default());
+        assert!(matches!(
+            &shown[1],
+            Item::Action {
+                id: ID_VISIBLE,
+                label: "Hide overlay",
+            }
+        ));
+
+        let hidden = build_model(&AppConfig {
+            overlay_visible: false,
+            ..Default::default()
+        });
+        assert!(matches!(
+            &hidden[1],
+            Item::Action {
+                id: ID_VISIBLE,
+                label: "Show overlay",
+            }
+        ));
+    }
+
+    #[test]
     fn menu_model_defaults_check_dot_and_default_wave_tuning() {
         let model = build_model(&AppConfig::default());
-        let Item::Submenu { items: styles, .. } = &model[2] else {
+        let Item::Submenu { items: styles, .. } = &model[3] else {
             panic!("Visual submenu missing");
         };
         assert!(matches!(
@@ -505,7 +538,7 @@ mod tests {
                 ..
             }
         ));
-        let Item::Submenu { items: tuning, .. } = &model[3] else {
+        let Item::Submenu { items: tuning, .. } = &model[4] else {
             panic!("Wave submenu missing");
         };
         let checked = |id: u32| {

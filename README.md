@@ -71,11 +71,11 @@ Right-click the tray icon. Left click (or double-click) opens
 **OnAir Settings** directly instead:
 
 - Settings... (launches `onair-settings.exe` next to `onair.exe`)
+- Hide overlay / Show overlay (flips with the current state)
 - Visual ▸ (Dot / Ring / Bar / Mini / Wave / Custom SVG)
 - Wave ▸ (Sensitivity −35/−40/−45/−50/−55 dB, 3/5/7 bars, 20/30/45 FPS)
 - Lock position (checkmark)
 - Always on top (checkmark, re-asserted ~every 2 s)
-- Show overlay (checkmark)
 - Mute indicator (checkmark)
 - Quit
 
