@@ -24,9 +24,11 @@
 //!   low-level hook was removed, so a fresh install is the only way back.
 //! - Mouse coverage is whatever Windows itself sees: Left/Right/Middle/X1/X2.
 //!   Extra vendor buttons are invisible to low-level hooks OS-wide.
-//! - Trigger modifiers are matched exactly: `Ctrl+F13` fires only while Ctrl
-//!   is held, and a bare `F13` trigger does not fire while Ctrl is held. This
-//!   lets one key host several macros.
+//! - Trigger modifiers are matched exactly for macros: `Ctrl+F13` fires only
+//!   while Ctrl is held, and a bare `F13` macro does not fire while Ctrl is
+//!   held. This lets one key host several macros. The main mic toggle is more
+//!   forgiving: its own modifiers must be held, but extras are ignored, so
+//!   `Mouse X1` keeps working while Shift (sprint) or Ctrl (crouch) is held.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -332,6 +334,20 @@ fn trigger_matches(trigger: Trigger, kind: usize, code: usize, mods: Modifiers) 
     trigger.mods == mods && key_matches(trigger, kind, code)
 }
 
+/// Every modifier the trigger asks for must be held, but extras are ignored.
+/// The mic toggle uses this so `Mouse X1` keeps working while Shift (sprint)
+/// or Ctrl (crouch) is held; `Ctrl+X1` still requires Ctrl.
+fn toggle_matches(trigger: Trigger, kind: usize, code: usize, mods: Modifiers) -> bool {
+    mods_covers(trigger.mods, mods) && key_matches(trigger, kind, code)
+}
+
+fn mods_covers(required: Modifiers, live: Modifiers) -> bool {
+    (!required.ctrl || live.ctrl)
+        && (!required.alt || live.alt)
+        && (!required.shift || live.shift)
+        && (!required.win || live.win)
+}
+
 /// True when this physical key/button drives any configured trigger, ignoring
 /// modifiers. Only used to keep the debug log focused on relevant events.
 fn bound_key(st: &State, kind: usize, code: usize) -> bool {
@@ -407,7 +423,7 @@ fn guard_allows(last: Option<Instant>, now: Instant, guard_ms: u32) -> bool {
 
 fn trigger_down(st: &mut State, kind: usize, code: usize, mods: Modifiers, raw_vk: u16) {
     clear_stale(st, kind, code, raw_vk);
-    if st.down_toggle.is_none() && trigger_matches(st.bind, kind, code, mods) {
+    if st.down_toggle.is_none() && toggle_matches(st.bind, kind, code, mods) {
         if retrigger_ok(&mut st.last_toggle, st.guard_ms) {
             st.down_toggle = Some(Instant::now());
             post_action(st, WM_KEY_DOWN, ACTION_TOGGLE);
@@ -780,13 +796,57 @@ mod tests {
         assert!(!trigger_matches(bare, CAP_KEY, 0x7C, ctrl));
         assert!(trigger_matches(combo, CAP_KEY, 0x7C, ctrl));
         assert!(!trigger_matches(combo, CAP_KEY, 0x7C, Modifiers::default()));
-        // Mouse triggers use the same exact-modifier rule.
+        // Macro mouse triggers use the same exact-modifier rule.
         let mouse = Trigger {
             key: ToggleKey::Mouse(MouseBtn::X1),
             mods: Modifiers::default(),
         };
         assert!(trigger_matches(mouse, CAP_MOUSE, 3, Modifiers::default()));
         assert!(!trigger_matches(mouse, CAP_KEY, 3, Modifiers::default()));
+    }
+
+    #[test]
+    fn toggle_modifier_matching_ignores_extras() {
+        let bare = Trigger {
+            key: ToggleKey::Mouse(MouseBtn::X1),
+            mods: Modifiers::default(),
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let ctrl_shift = Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
+        // A bare toggle fires even while game modifiers are held.
+        assert!(toggle_matches(bare, CAP_MOUSE, 3, Modifiers::default()));
+        assert!(toggle_matches(bare, CAP_MOUSE, 3, shift));
+        assert!(toggle_matches(bare, CAP_MOUSE, 3, ctrl_shift));
+        // A combo still requires its own modifier, but tolerates extras.
+        let combo = Trigger {
+            key: ToggleKey::Key(0x7C),
+            mods: Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        };
+        assert!(!toggle_matches(combo, CAP_KEY, 0x7C, Modifiers::default()));
+        assert!(!toggle_matches(combo, CAP_KEY, 0x7C, shift));
+        assert!(toggle_matches(combo, CAP_KEY, 0x7C, ctrl_shift));
+        // Macros keep the exact rule: a bare F13 must not fire with Shift held.
+        let macro_bare = Trigger {
+            key: ToggleKey::Key(0x7C),
+            mods: Modifiers::default(),
+        };
+        assert!(!trigger_matches(macro_bare, CAP_KEY, 0x7C, shift));
+        assert!(trigger_matches(
+            macro_bare,
+            CAP_KEY,
+            0x7C,
+            Modifiers::default()
+        ));
     }
 
     #[test]
