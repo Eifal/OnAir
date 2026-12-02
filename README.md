@@ -36,7 +36,7 @@ cargo build --release --workspace         # both binaries
 Both binaries ship **next to each other**; the settings app is launched
 from the tray. The overlay never links Slint.
 
-Sizes: `onair.exe` **1,008,128 bytes** (~985 KB). The overlay now embeds a small
+Sizes: `onair.exe` **1,007,616 bytes** (~984 KB). The overlay now embeds a small
 SVG rasterizer (resvg/usvg/tiny-skia) for the Custom style; the settings exe
 is ~8.8 MB because of the UI toolkit.
 

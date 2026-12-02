@@ -2796,7 +2796,7 @@ dependencies = [
 
 [[package]]
 name = "onair"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "onair-config",
  "onair-svg",
@@ -2806,11 +2806,11 @@ dependencies = [
 
 [[package]]
 name = "onair-config"
-version = "0.4.2"
+version = "0.4.3"
 
 [[package]]
 name = "onair-settings"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "onair-config",
  "onair-svg",
@@ -2822,7 +2822,7 @@ dependencies = [
 
 [[package]]
 name = "onair-svg"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "resvg 0.50.0",
 ]
