@@ -24,11 +24,12 @@
 //!   low-level hook was removed, so a fresh install is the only way back.
 //! - Mouse coverage is whatever Windows itself sees: Left/Right/Middle/X1/X2.
 //!   Extra vendor buttons are invisible to low-level hooks OS-wide.
-//! - Trigger modifiers are matched exactly for macros: `Ctrl+F13` fires only
-//!   while Ctrl is held, and a bare `F13` macro does not fire while Ctrl is
-//!   held. This lets one key host several macros. The main mic toggle is more
-//!   forgiving: its own modifiers must be held, but extras are ignored, so
-//!   `Mouse X1` keeps working while Shift (sprint) or Ctrl (crouch) is held.
+//! - Trigger modifiers are matched leniently: every modifier a trigger asks
+//!   for must be held, but extras are ignored, so `Mouse X1` and a bare `F13`
+//!   macro keep working while Shift (sprint) or Ctrl (crouch) is held.
+//!   `Ctrl+F13` still requires Ctrl. When several macros on the same key match,
+//!   only the one(s) with the most required modifiers fire, so `F13` and
+//!   `Ctrl+F13` can still coexist: pressing Ctrl+F13 runs just the combo.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -330,14 +331,10 @@ fn key_matches(trigger: Trigger, kind: usize, code: usize) -> bool {
     }
 }
 
-fn trigger_matches(trigger: Trigger, kind: usize, code: usize, mods: Modifiers) -> bool {
-    trigger.mods == mods && key_matches(trigger, kind, code)
-}
-
 /// Every modifier the trigger asks for must be held, but extras are ignored.
-/// The mic toggle uses this so `Mouse X1` keeps working while Shift (sprint)
-/// or Ctrl (crouch) is held; `Ctrl+X1` still requires Ctrl.
-fn toggle_matches(trigger: Trigger, kind: usize, code: usize, mods: Modifiers) -> bool {
+/// This keeps a bare `Mouse X1` toggle (and a bare `F13` macro) working while
+/// Shift (sprint) or Ctrl (crouch) is held; `Ctrl+X1` still requires Ctrl.
+fn trigger_matches(trigger: Trigger, kind: usize, code: usize, mods: Modifiers) -> bool {
     mods_covers(trigger.mods, mods) && key_matches(trigger, kind, code)
 }
 
@@ -346,6 +343,35 @@ fn mods_covers(required: Modifiers, live: Modifiers) -> bool {
         && (!required.alt || live.alt)
         && (!required.shift || live.shift)
         && (!required.win || live.win)
+}
+
+fn mod_count(mods: Modifiers) -> u32 {
+    mods.ctrl as u32 + mods.alt as u32 + mods.shift as u32 + mods.win as u32
+}
+
+/// Indexes of the macros that should fire for this press. Because extra
+/// modifiers are ignored, several macros can match at once; only the ones
+/// requiring the most modifiers survive. With `F13` and `Ctrl+F13` both bound,
+/// pressing Ctrl+F13 runs just the combo, so one key can still host both.
+fn best_macro_matches(macros: &[Trigger], kind: usize, code: usize, mods: Modifiers) -> Vec<usize> {
+    let mut best: Option<u32> = None;
+    let mut winners = Vec::new();
+    for (index, trigger) in macros.iter().enumerate() {
+        if !trigger_matches(*trigger, kind, code, mods) {
+            continue;
+        }
+        let count = mod_count(trigger.mods);
+        match best {
+            Some(best_count) if count < best_count => {}
+            Some(best_count) if count == best_count => winners.push(index),
+            _ => {
+                best = Some(count);
+                winners.clear();
+                winners.push(index);
+            }
+        }
+    }
+    winners
 }
 
 /// True when this physical key/button drives any configured trigger, ignoring
@@ -423,7 +449,7 @@ fn guard_allows(last: Option<Instant>, now: Instant, guard_ms: u32) -> bool {
 
 fn trigger_down(st: &mut State, kind: usize, code: usize, mods: Modifiers, raw_vk: u16) {
     clear_stale(st, kind, code, raw_vk);
-    if st.down_toggle.is_none() && toggle_matches(st.bind, kind, code, mods) {
+    if st.down_toggle.is_none() && trigger_matches(st.bind, kind, code, mods) {
         if retrigger_ok(&mut st.last_toggle, st.guard_ms) {
             st.down_toggle = Some(Instant::now());
             post_action(st, WM_KEY_DOWN, ACTION_TOGGLE);
@@ -431,15 +457,15 @@ fn trigger_down(st: &mut State, kind: usize, code: usize, mods: Modifiers, raw_v
             crate::dbglog!("trigger suppressed: retrigger guard");
         }
     }
-    for index in 0..st.down_macros.len() {
-        let trigger = st.macros[index];
-        if st.down_macros[index].is_none() && trigger_matches(trigger, kind, code, mods) {
-            if retrigger_ok(&mut st.last_macros[index], st.guard_ms) {
-                st.down_macros[index] = Some(Instant::now());
-                post_action(st, WM_KEY_DOWN, action_macro(index));
-            } else {
-                crate::dbglog!("macro {index} suppressed: retrigger guard");
-            }
+    for index in best_macro_matches(&st.macros, kind, code, mods) {
+        if st.down_macros[index].is_some() {
+            continue;
+        }
+        if retrigger_ok(&mut st.last_macros[index], st.guard_ms) {
+            st.down_macros[index] = Some(Instant::now());
+            post_action(st, WM_KEY_DOWN, action_macro(index));
+        } else {
+            crate::dbglog!("macro {index} suppressed: retrigger guard");
         }
     }
 }
@@ -776,7 +802,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_modifier_matching() {
+    fn modifier_matching_ignores_extras() {
         let bare = Trigger {
             key: ToggleKey::Key(0x7C),
             mods: Modifiers::default(),
@@ -788,31 +814,12 @@ mod tests {
                 ..Default::default()
             },
         };
-        let ctrl = Modifiers {
-            ctrl: true,
-            ..Default::default()
-        };
-        assert!(trigger_matches(bare, CAP_KEY, 0x7C, Modifiers::default()));
-        assert!(!trigger_matches(bare, CAP_KEY, 0x7C, ctrl));
-        assert!(trigger_matches(combo, CAP_KEY, 0x7C, ctrl));
-        assert!(!trigger_matches(combo, CAP_KEY, 0x7C, Modifiers::default()));
-        // Macro mouse triggers use the same exact-modifier rule.
-        let mouse = Trigger {
-            key: ToggleKey::Mouse(MouseBtn::X1),
-            mods: Modifiers::default(),
-        };
-        assert!(trigger_matches(mouse, CAP_MOUSE, 3, Modifiers::default()));
-        assert!(!trigger_matches(mouse, CAP_KEY, 3, Modifiers::default()));
-    }
-
-    #[test]
-    fn toggle_modifier_matching_ignores_extras() {
-        let bare = Trigger {
-            key: ToggleKey::Mouse(MouseBtn::X1),
-            mods: Modifiers::default(),
-        };
         let shift = Modifiers {
             shift: true,
+            ..Default::default()
+        };
+        let ctrl = Modifiers {
+            ctrl: true,
             ..Default::default()
         };
         let ctrl_shift = Modifiers {
@@ -820,33 +827,89 @@ mod tests {
             shift: true,
             ..Default::default()
         };
-        // A bare toggle fires even while game modifiers are held.
-        assert!(toggle_matches(bare, CAP_MOUSE, 3, Modifiers::default()));
-        assert!(toggle_matches(bare, CAP_MOUSE, 3, shift));
-        assert!(toggle_matches(bare, CAP_MOUSE, 3, ctrl_shift));
+        // A bare trigger fires even while game modifiers are held.
+        assert!(trigger_matches(bare, CAP_KEY, 0x7C, Modifiers::default()));
+        assert!(trigger_matches(bare, CAP_KEY, 0x7C, shift));
+        assert!(trigger_matches(bare, CAP_KEY, 0x7C, ctrl_shift));
         // A combo still requires its own modifier, but tolerates extras.
-        let combo = Trigger {
-            key: ToggleKey::Key(0x7C),
-            mods: Modifiers {
-                ctrl: true,
-                ..Default::default()
-            },
-        };
-        assert!(!toggle_matches(combo, CAP_KEY, 0x7C, Modifiers::default()));
-        assert!(!toggle_matches(combo, CAP_KEY, 0x7C, shift));
-        assert!(toggle_matches(combo, CAP_KEY, 0x7C, ctrl_shift));
-        // Macros keep the exact rule: a bare F13 must not fire with Shift held.
-        let macro_bare = Trigger {
-            key: ToggleKey::Key(0x7C),
+        assert!(!trigger_matches(combo, CAP_KEY, 0x7C, Modifiers::default()));
+        assert!(!trigger_matches(combo, CAP_KEY, 0x7C, shift));
+        assert!(trigger_matches(combo, CAP_KEY, 0x7C, ctrl));
+        assert!(trigger_matches(combo, CAP_KEY, 0x7C, ctrl_shift));
+        // Key and button kinds never overlap.
+        let mouse = Trigger {
+            key: ToggleKey::Mouse(MouseBtn::X1),
             mods: Modifiers::default(),
         };
-        assert!(!trigger_matches(macro_bare, CAP_KEY, 0x7C, shift));
-        assert!(trigger_matches(
-            macro_bare,
-            CAP_KEY,
-            0x7C,
-            Modifiers::default()
-        ));
+        assert!(trigger_matches(mouse, CAP_MOUSE, 3, Modifiers::default()));
+        assert!(trigger_matches(mouse, CAP_MOUSE, 3, ctrl_shift));
+        assert!(!trigger_matches(mouse, CAP_KEY, 3, Modifiers::default()));
+    }
+
+    #[test]
+    fn macro_specificity_prefers_more_modifiers() {
+        let macros = [
+            Trigger {
+                key: ToggleKey::Key(0x7C),
+                mods: Modifiers::default(),
+            },
+            Trigger {
+                key: ToggleKey::Key(0x7C),
+                mods: Modifiers {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            },
+        ];
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let ctrl_shift = Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
+        // Bare key: only the bare macro.
+        assert_eq!(
+            best_macro_matches(&macros, CAP_KEY, 0x7C, Modifiers::default()),
+            vec![0]
+        );
+        // Game modifiers held without satisfying the combo: the bare macro runs.
+        assert_eq!(best_macro_matches(&macros, CAP_KEY, 0x7C, shift), vec![0]);
+        // Ctrl held: only the combo runs, the bare macro stays quiet.
+        assert_eq!(best_macro_matches(&macros, CAP_KEY, 0x7C, ctrl), vec![1]);
+        assert_eq!(
+            best_macro_matches(&macros, CAP_KEY, 0x7C, ctrl_shift),
+            vec![1]
+        );
+        // A combo on its own does nothing without its modifier.
+        assert!(best_macro_matches(&macros[1..], CAP_KEY, 0x7C, Modifiers::default()).is_empty());
+        // Different key or button kind never matches.
+        assert!(best_macro_matches(&macros, CAP_MOUSE, 3, ctrl).is_empty());
+    }
+
+    #[test]
+    fn macro_specificity_fires_equal_ties() {
+        // Same required-modifier count on one key: both macros run together.
+        let macros = [
+            Trigger {
+                key: ToggleKey::Key(0x7C),
+                mods: Modifiers::default(),
+            },
+            Trigger {
+                key: ToggleKey::Key(0x7C),
+                mods: Modifiers::default(),
+            },
+        ];
+        assert_eq!(
+            best_macro_matches(&macros, CAP_KEY, 0x7C, Modifiers::default()),
+            vec![0, 1]
+        );
     }
 
     #[test]

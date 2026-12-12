@@ -387,12 +387,14 @@ Details:
   e.g. `Ctrl+Alt+F13`. Modifier-only presses are not bindable, so Ctrl+A
   binds Ctrl+A (not just A). Esc cancels, the capture also times out after
   15 s, and Esc or any tray click cancels it.
-- Modifier matching for **macros** is exact: a bare `F13` macro does not fire
-  while Ctrl is held, so the same key can host both `F13` and `Ctrl+F13`.
-  The **mic toggle** is more forgiving: its own modifiers must be held, but
-  extra ones are ignored, so `Mouse X1` keeps working while Shift (sprint) or
-  Ctrl (crouch) is held. `Ctrl+X1` still requires Ctrl; Shift/Alt extras do
-  not cancel it.
+- Modifier matching is **lenient** for both the mic toggle and macros: every
+  modifier a trigger asks for must be held, but extra ones are ignored, so a
+  bare `Mouse X1` or `F13` macro keeps working while Shift (sprint) or Ctrl
+  (crouch) is held. `Ctrl+X1` still requires Ctrl; Shift/Alt extras do not
+  cancel it. When several macros on one key match at once, only the one(s)
+  requiring the most modifiers fire, so `F13` and `Ctrl+F13` can still coexist:
+  pressing Ctrl+F13 runs just the combo, while a plain F13 press runs only the
+  bare macro.
 - The event is always **passed through**: the key keeps working normally in
   games/apps AND drives the mic.
 - Keyboard auto-repeat is suppressed: one press = one down/up pair, holding
@@ -493,10 +495,10 @@ What is recorded:
   (hardware) or a duplicated injected click (vendor software), not an OnAir
   bug. A `down` with no preceding physical press and `injected=true` points at
   another program sending the button. Suppressed presses say
-  `suppressed: retrigger guard`. A macro press with `mods=0x1` and no following
-  `key down` means a modifier really was held (macro triggers match modifiers
-  exactly), not that the hotkey was ignored; the mic toggle ignores extra
-  modifiers and still fires.
+  `suppressed: retrigger guard`. Macros and the mic toggle ignore extra
+  modifiers, so `mods=0x1` does not stop a bare trigger from firing; when a
+  more specific macro on the same key also matches (e.g. `Ctrl+F13` next to
+  `F13`), only that one runs and the bare one stays quiet by design.
 - **Hotkey plumbing**: `hotkey thread spawned`, `hotkey hooks installed kb=...
   ms=...`, `hotkey hook had been removed by windows, reinstalled` and
   `released a stale press (key-up was missed)`. Hooks run on their own thread,
